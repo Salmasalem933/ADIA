@@ -1,0 +1,85 @@
+# Services de l'Etudiante 2 : postgres + airflow (init, webserver, scheduler).
+# A fusionner plus tard dans le docker-compose.yml final de l'equipe
+# (kafka, minio, producer, dashboard, spark-master, spark-worker).
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile.airflow
+  image: moodflix-airflow:latest
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__WEBSERVER__SECRET_KEY: moodflix-dev-secret
+    # --- Parametres MoodFlix (lus par spark/common.py et les DAG) ---
+    STORAGE_MODE: ${STORAGE_MODE:-local}
+    SILVER_SOURCE: ${SILVER_SOURCE:-csv}
+    SPARK_MASTER: ${SPARK_MASTER:-local[2]}
+    LAKE_DIR: /opt/airflow/lakehouse
+    DATA_DIR: /opt/airflow/data/ml-latest-small
+    REPORT_DIR: /opt/airflow/reports
+    SPARK_JOBS_DIR: /opt/airflow/spark
+    MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+    MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-minioadmin}
+    MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:-minioadmin}
+  volumes:
+    - ./airflow/dags:/opt/airflow/dags
+    - ./spark:/opt/airflow/spark
+    - ./data:/opt/airflow/data
+    - ./lakehouse:/opt/airflow/lakehouse
+    - ./reports:/opt/airflow/reports
+    - ivy_cache:/home/airflow/.ivy2
+  user: "${AIRFLOW_UID:-50000}:0"
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 10s
+      retries: 5
+    restart: unless-stopped
+
+  airflow-init:
+    <<: *airflow-common
+    command: >
+      bash -c "airflow db migrate &&
+      airflow users create --username admin --password admin
+      --firstname Admin --lastname MoodFlix --role Admin --email admin@moodflix.local || true"
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  ivy_cache:

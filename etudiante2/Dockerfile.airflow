@@ -1,0 +1,12 @@
+FROM apache/airflow:2.9.3-python3.11
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-17-jre-headless procps \
+    && rm -rf /var/lib/apt/lists/*
+
+USER airflow
+# Cache Ivy (jars Hudi / S3A) : cree ici pour que le volume garde les bons droits
+RUN mkdir -p /home/airflow/.ivy2
+COPY requirements-airflow.txt /tmp/requirements-airflow.txt
+RUN pip install --no-cache-dir -r /tmp/requirements-airflow.txt
